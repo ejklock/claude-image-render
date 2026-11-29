@@ -2,7 +2,7 @@
 type: Issue
 title: A large PNG that Read hands back as a JPEG is drawn on Linux
 description: Claude Code hands a shrunk PNG back as image/jpeg, and magick refuses the PNG under a jpeg coder, so no picture is drawn on Linux.
-status: open
+status: closed
 timestamp: 2026-11-29T01:13:14Z
 ---
 
@@ -34,5 +34,6 @@ Evidence (2026-11-28, Linux, Ghostty inside herdr, working copy on `7a0b3d6` plu
 - Test (red first): a `Read` whose output says `image/jpeg` for a file that is a PNG over the size limit draws the converted PNG on a host without `sips`.
   - 2026-11-28: `a PNG that Read hands back as a JPEG reaches magick with the PNG coder` and `a file whose leading bytes are no known picture never reaches magick` ran red against the working copy, then green.
 - `claude plugin test .`, `claude plugin validate .`, `se-gates check` and `living-docs check` pass.
-  - 2026-11-28: 239 pass, 0 fail; `tsc --noEmit` clean; `se-gates check` exit 0.
+  - 2026-11-28: 250 pass, 0 fail; all gates pass; pull request #3 CI green.
 - Demo: the owner sees `der.png` drawn under its `Read` row inside herdr.
+  - 2026-11-28: the owner's screenshot shows `der.png` drawn under `Read(/tmp/claude-1000/zoomdemo/der.png)`.
