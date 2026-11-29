@@ -4,6 +4,9 @@
 
 * [0004 — The plugin is published as the public repository ejklock/claude-image-render with media of it working and release 0.1.0](0004-the-plugin-is-published-as-the-public-repository-ejklock-claude-image-render-with-media-of-it-working-and-release-0-1-0.md) - in-progress
 * [0005 — A Read folded into a tool group draws its picture under the group line](0005-a-read-folded-into-a-tool-group-draws-its-picture-under-the-group-line.md) - open
+* [0006 — A large PNG that Read hands back as a JPEG is drawn on Linux](0006-a-large-png-that-read-hands-back-as-a-jpeg-is-drawn-on-linux.md) - open
+* [0007 — A zoom pane shows a drawn picture at full resolution, cropped and panned by key](0007-a-zoom-pane-shows-a-drawn-picture-at-full-resolution-cropped-and-panned-by-key.md) - open
+* [0008 — An SVG that Read returns is rasterized locally and drawn](0008-an-svg-that-read-returns-is-rasterized-locally-and-drawn.md) - open
 
 ## Closed
 

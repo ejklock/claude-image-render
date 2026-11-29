@@ -5,6 +5,7 @@ import type { FsBytes, FsReadBytesOptions, FsReadOptions } from 'claude-code'
 import { convertedPng } from '../hooks/convert'
 import type { ConvertHost } from '../hooks/convert'
 import { parsePng, readPng } from '../hooks/png'
+import { zoomedBy } from '../hooks/zoom'
 
 const VIEWPORT = { columns: 120, rows: 40 }
 
@@ -248,6 +249,8 @@ type HostAnswers = {
   size?: string | Answer
   sips?: Answer
   magick?: Answer
+  printed?: string
+  hold?: Promise<void>
   scratch?: string | Error
   removal?: Error
   write?: Error
@@ -272,6 +275,8 @@ function runnerOf(answers: HostAnswers, argv: readonly string[]) {
 
     return runAnswer('ok', sizeLines(1600, 900))
   }
+
+  if (argv.includes('-print')) return runAnswer(answers.magick, answers.printed ?? '8 8')
 
   return runAnswer(argv[0] === '/usr/bin/sips' ? answers.sips : answers.magick)
 }
@@ -298,6 +303,32 @@ function answerEnvironment(on: Parameters<TestBody>[1], answers: HostAnswers) {
   return stats
 }
 
+const HEADERS: Readonly<Record<string, number[]>> = {
+  jpg: [0xff, 0xd8, 0xff, 0xe0],
+  jpeg: [0xff, 0xd8, 0xff, 0xe0],
+  gif: [0x47, 0x49, 0x46, 0x38, 0x39, 0x61],
+  webp: [0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50],
+}
+
+/** The leading bytes a file named like `path` starts with, so a header read finds the format its extension says. */
+function headerByExtension(path: string): string | undefined {
+  const bytes = HEADERS[/\.([^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? '']
+
+  return bytes === undefined ? undefined : base64Of(new Uint8Array(bytes))
+}
+
+/** The bytes a read of `path` answers: a file given for it, else a header read's leading bytes by extension, else the scratch. */
+function readAnswer(answers: HostAnswers, path: string, length: number | undefined): string {
+  const file = answers.files?.[path]
+  if (file instanceof Error) throw file
+  if (file !== undefined) return file
+  const header = length === undefined ? undefined : headerByExtension(path)
+  if (header !== undefined) return header
+  if (answers.scratch instanceof Error) throw answers.scratch
+
+  return answers.scratch ?? pngBase64(1600, 400)
+}
+
 /** Stubs the host: converters answer as told, `fs.read` answers the scratch, every run, write and read is recorded. */
 function answerHost(on: Parameters<TestBody>[1], answers: HostAnswers = {}) {
   const runs: string[][] = []
@@ -316,18 +347,16 @@ function answerHost(on: Parameters<TestBody>[1], answers: HostAnswers = {}) {
 
     return { value: undefined }
   })
-  on('fs.read', (_, { path }) => {
+  on('fs.read', (_, { path, length }) => {
     reads.push(path)
-    const file = answers.files?.[path]
-    if (file instanceof Error) throw file
-    if (file !== undefined) return { value: { base64: file } }
-    if (answers.scratch instanceof Error) throw answers.scratch
 
-    return { value: { base64: answers.scratch ?? pngBase64(1600, 400) } }
+    return { value: { base64: readAnswer(answers, path, length) } }
   })
   on('process.run', (_, { argv, init }) => {
     runs.push([...argv])
     if (argv[0] !== 'rm') limits.push(init?.timeoutMs)
+
+    if (answers.hold !== undefined && argv.includes('-print')) return answers.hold.then(() => runnerOf(answers, argv))
 
     return runnerOf(answers, argv)
   })
@@ -373,6 +402,24 @@ for (const [title, path, mime, prefix] of converted) {
     expect(converterRuns(runs)[1]).toEqual(['/usr/bin/env', 'magick', prefix + path + '[0]', '-resize', '1024x1024>', 'png:' + scratch])
   })
 }
+
+test('a PNG that Read hands back as a JPEG reaches magick with the PNG coder', async ($, on) => {
+  const path = '/tmp/zoomdemo/der.png'
+  const runs = answerHost(on, { sips: bootFailure, files: { [path]: pngBase64(1568, 2178) } })
+  const ui = await mountRead($, on, { input: { file_path: path }, output: imageOutput(base64Of(new Uint8Array(40)), 'image/jpeg') })
+
+  expect(await ui.findAll({ type: 'Image' })).toHaveLength(1)
+  expect(converterRuns(runs)[1]?.[2]).toBe('png:' + path + '[0]')
+})
+
+test('a file whose leading bytes are no known picture never reaches magick', async ($, on) => {
+  const path = '/repo/photo.jpg'
+  const runs = answerHost(on, { sips: bootFailure, files: { [path]: base64Of(new TextEncoder().encode('<svg xmlns="x"/>')) } })
+  const ui = await mountRead($, on, { input: { file_path: path }, output: imageOutput(base64Of(new Uint8Array(40)), 'image/jpeg') })
+
+  expect(await ui.findAll({ type: 'Image' })).toHaveLength(0)
+  expect(converterRuns(runs).some(argv => argv[1] === 'magick')).toBe(false)
+})
 
 test('a Read draws the magick PNG when sips cannot start', async ($, on) => {
   const runs = answerHost(on, { sips: bootFailure })
@@ -1440,4 +1487,178 @@ test('an MCP call in a folded group draws its PNG block under the group line', a
   expect(drawn.map(node => node.type)).toEqual(['Text', 'Image'])
   expect(drawn[1]?.props).toMatchObject({ source: { png: base64 }, columns: 60, rows: 8 })
   expect(String(drawn[1]?.props.alt)).toContain(MCP_TOOL)
+})
+
+const ZOOM_PANE = 'image-zoom'
+
+function answerZoomOpen(on: Parameters<TestBody>[1]) {
+  on('ui.open', { id: ZOOM_PANE }, () => ({ value: { isPlaced: true, requestId: ZOOM_PANE } }))
+}
+
+async function mountZoomPane($: Engine, bodyColumns = 100, rows = 30) {
+  return $.ui.mount({
+    plugin: 'image-render',
+    surface: 'terminal',
+    component: 'Pane',
+    requestId: ZOOM_PANE,
+    props: { title: 'shot.png', isFocused: true, bodyColumns, placement: 'inline' },
+    viewport: { columns: bodyColumns, rows },
+  } as never)
+}
+
+test('a PNG Read draws a zoom button under its picture', async ($, on) => {
+  const ui = await mountRead($, on, { output: imageOutput(pngBase64(1600, 400)) })
+
+  expect(await ui.find({ key: 'zoom-0' })).toBeDefined()
+})
+
+test('pressing the zoom button shows the picture across the zoom pane', async ($, on) => {
+  const base64 = pngBase64(1600, 400)
+  answerZoomOpen(on)
+  const row = await mountRead($, on, { output: imageOutput(base64) })
+  await row.press({ key: 'zoom-0' })
+  const pane = await mountZoomPane($)
+  const image = await pane.find({ type: 'Image' })
+
+  expect(image?.props).toMatchObject({ source: { png: base64 }, columns: 100, rows: 13 })
+})
+
+test('the 2 hotkey of the zoom pane draws the picture twice as large', async ($, on) => {
+  const base64 = pngBase64(400, 400)
+  answerZoomOpen(on)
+  const row = await mountRead($, on, { output: imageOutput(base64) })
+  await row.press({ key: 'zoom-0' })
+  const pane = await mountZoomPane($)
+  await pane.press({ key: 'zoom-level-2' })
+  const image = await pane.find({ type: 'Image' })
+
+  expect(image?.props).toMatchObject({ columns: 104, rows: 52 })
+})
+
+/** An 8x8 RGBA raster whose red channel holds each pixel's index, row by row, so a crop names the pixels it took. */
+const indexRaster = () => base64Of(Uint8Array.from({ length: 8 * 8 * 4 }, (_, byte) => (byte % 4 === 0 ? byte / 4 : 255)))
+
+/** The red channel of every pixel of an `{ rgba }` source, row by row. */
+function reds(source: unknown): number[] {
+  const { rgba } = source as { rgba: string }
+  const bytes = Uint8Array.from(atob(rgba), char => char.charCodeAt(0))
+
+  return Array.from({ length: bytes.length / 4 }, (_, pixel) => bytes[pixel * 4] ?? -1)
+}
+
+const decodeRuns = (runs: string[][]) => runs.filter(argv => argv.includes('-print'))
+
+async function openRaster($: Engine, on: Parameters<TestBody>[1]) {
+  answerZoomOpen(on)
+  const runs = answerHost(on, { scratch: indexRaster(), files: { '/repo/der.png': pngBase64(1568, 2178) } })
+  const row = await mountRead($, on, { input: { file_path: '/repo/der.png' }, output: imageOutput(pngBase64(1568, 2178)) })
+  await row.press({ key: 'zoom-0' })
+
+  return { runs, pane: await mountZoomPane($) }
+}
+
+test('pressing the zoom button decodes the original file once and draws it whole at level 1', async ($, on) => {
+  const { runs, pane } = await openRaster($, on)
+  const image = await pane.find({ type: 'Image' })
+
+  expect(decodeRuns(runs)).toHaveLength(1)
+  expect(decodeRuns(runs)[0]?.slice(2, 3)).toEqual(['png:/repo/der.png[0]'])
+  expect(image?.props.source).toMatchObject({ width: 8, height: 8 })
+  expect(reds(image?.props.source)).toEqual(Array.from({ length: 64 }, (_, pixel) => pixel))
+})
+
+test('the 4 key of the zoom pane crops a quarter of each side around the centre without a new process', async ($, on) => {
+  const { runs, pane } = await openRaster($, on)
+  const before = runs.length
+  await pane.press({ key: 'zoom-level-4' })
+  const image = await pane.find({ type: 'Image' })
+
+  expect(runs.length).toBe(before)
+  expect(image?.props.source).toMatchObject({ width: 2, height: 2 })
+  expect(reds(image?.props.source)).toEqual([27, 28, 35, 36])
+})
+
+test('the l key of the zoom pane moves the crop right by half its width', async ($, on) => {
+  const { pane } = await openRaster($, on)
+  await pane.press({ key: 'zoom-level-4' })
+  await pane.press({ key: 'zoom-right' })
+
+  expect(reds((await pane.find({ type: 'Image' }))?.props.source)).toEqual([28, 29, 36, 37])
+})
+
+const centred = { level: 1, centerX: 0.5, centerY: 0.5 }
+
+test('a wheel tick up zooms in a quarter and a tick down zooms back out', () => {
+  expect(zoomedBy(centred, -1).level).toBe(1.25)
+  expect(zoomedBy(zoomedBy(centred, -1), 1).level).toBe(1)
+})
+
+test('the wheel never zooms out past the whole picture nor in past 16 times', () => {
+  expect(zoomedBy(centred, 3).level).toBe(1)
+  expect(zoomedBy({ ...centred, level: 16 }, -2).level).toBe(16)
+})
+
+test('zooming out by the wheel pulls the centre back inside the picture', () => {
+  expect(zoomedBy({ level: 4, centerX: 0.875, centerY: 0.125 }, 7)).toMatchObject({ centerX: 0.5, centerY: 0.5 })
+})
+
+test('a key pressed while the original decodes still gets the decoded crop', async ($, on) => {
+  answerZoomOpen(on)
+  let release = () => {}
+  const hold = new Promise<void>(resolve => (release = resolve))
+  answerHost(on, { scratch: indexRaster(), files: { '/repo/der.png': pngBase64(1568, 2178) }, hold })
+  const row = await mountRead($, on, { input: { file_path: '/repo/der.png' }, output: imageOutput(pngBase64(1568, 2178)) })
+  const pressing = row.press({ key: 'zoom-0' })
+  const pane = await mountZoomPane($)
+  await pane.press({ key: 'zoom-level-4' })
+  release()
+  await pressing
+
+  expect(reds((await pane.find({ type: 'Image' }))?.props.source)).toEqual([27, 28, 35, 36])
+})
+
+test('a picture longer than 2048 pixels on one side is sampled to fit an rgba source', async ($, on) => {
+  answerZoomOpen(on)
+  answerHost(on, { printed: '3000 170', scratch: base64Of(new Uint8Array(3000 * 170 * 4)), files: { '/repo/der.png': pngBase64(3000, 170) } })
+  const row = await mountRead($, on, { input: { file_path: '/repo/der.png' }, output: imageOutput(pngBase64(3000, 170)) })
+  await row.press({ key: 'zoom-0' })
+  const source = (await (await mountZoomPane($)).find({ type: 'Image' }))?.props.source as { width: number; height: number }
+
+  expect(source.width).toBeLessThanOrEqual(2048)
+  expect(source.height).toBeGreaterThanOrEqual(1)
+})
+
+test('a zoom pane the surface will not place shows the reason in a toast', async ($, on) => {
+  const toasts: string[] = []
+  on('ui.open', { id: ZOOM_PANE }, () => ({ value: { isPlaced: false, reason: 'too narrow' } }))
+  on('ui.toast', (_, { text }) => (toasts.push(text), { value: undefined }))
+  const row = await mountRead($, on, { output: imageOutput(pngBase64(400, 400)) })
+  await row.press({ key: 'zoom-0' })
+
+  expect(toasts).toEqual(['zoom: too narrow'])
+})
+
+test('panning stops at the edge, so one key back moves the crop at once', async ($, on) => {
+  const { pane } = await openRaster($, on)
+  await pane.press({ key: 'zoom-level-4' })
+  for (let press = 0; press < 5; press += 1) await pane.press({ key: 'zoom-right' })
+  await pane.press({ key: 'zoom-left' })
+
+  expect(reds((await pane.find({ type: 'Image' }))?.props.source)).toEqual([29, 30, 37, 38])
+})
+
+test('the zoom pane sizes the picture to the room its body has, less the toolbar', async ($, on) => {
+  answerZoomOpen(on)
+  const row = await mountRead($, on, { output: imageOutput(pngBase64(400, 400)) })
+  await row.press({ key: 'zoom-0' })
+  const pane = await $.ui.mount({
+    plugin: 'image-render',
+    surface: 'terminal',
+    component: 'Pane',
+    requestId: ZOOM_PANE,
+    props: { title: 'shot.png', isFocused: true, bodyColumns: 100, placement: 'inline', scroll: { offset: 0, bodyRows: 21, contentRows: 21 } },
+    viewport: { columns: 100, rows: 40 },
+  } as never)
+
+  expect((await pane.find({ type: 'Image' }))?.props).toMatchObject({ columns: 40, rows: 20 })
 })

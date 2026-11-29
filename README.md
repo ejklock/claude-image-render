@@ -33,12 +33,13 @@ Or in one line:
 **Requirements:** Claude Code with the mods API (tested on 2.1.314) and a
 terminal that speaks the kitty graphics protocol. `sips` on macOS or
 ImageMagick's `magick` is needed only for JPEG, GIF, WebP and PNGs over
-2 MiB.
+2 MiB; `magick` also gives the zoom pane its full-resolution crops.
 
 ## What it draws
 
 Every picture is at most 60 columns wide, narrower on a narrow or short
-terminal, and sits under Claude Code's own tool row, which stays as it is.
+terminal, and sits under Claude Code's own tool row, which stays as it is,
+with a `⤢ zoom` button under it.
 
 | Where | What | How it is drawn |
 | --- | --- | --- |
@@ -51,6 +52,27 @@ terminal, and sits under Claude Code's own tool row, which stays as it is.
 When neither converter can read a file, the row renders as Claude Code draws
 it. Other files, other image blocks and other tools render exactly what
 Claude Code draws.
+
+On Linux, a large PNG that Claude Code shrinks and hands back as a JPEG is
+converted under its real format, read from the file's first bytes.
+
+## Zoom
+
+A click on `⤢ zoom` under a picture opens it in a pane. The click reaches the
+plugin when Claude Code runs fullscreen. In the pane:
+
+| Key | What it does |
+| --- | --- |
+| `1`, `2`, `4`, `8` | Fit the whole picture, or show a half, a quarter or an eighth of each side |
+| Mouse wheel | Zoom in (up) or out (down), from the whole picture to 16 times |
+| `h`, `j`, `k`, `l` | Move left, down, up, right by half the view, stopping at the edges |
+| `q` or Escape | Close the pane |
+
+For a `Read`, the pane decodes the original file once with `magick` and crops
+it in memory at every key, so small text in a dense diagram stays sharp. A
+picture with no file (an MCP image block) or a machine without `magick` gets
+the row's picture scaled instead. The terminal draws the image only; clicking
+the picture itself or dragging it with the mouse does not reach a plugin.
 
 A screenshot from a browser MCP tool:
 

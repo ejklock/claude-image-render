@@ -5,6 +5,7 @@ import { isMcpTool, mcpPictures } from './mcp'
 import { parsePng } from './png'
 import type { Png } from './png'
 import type { SavedHost } from './saved'
+import { openZoom, registerZoom } from './zoom'
 
 // The ToolUse row is indented under its marker.
 const TOOL_INDENT = 7
@@ -17,6 +18,8 @@ type Finishable = { isRunning: boolean; isErrored: boolean; isInterrupted?: bool
 const isFinished = (call: Finishable) => !call.isRunning && !call.isErrored && call.isInterrupted !== true
 
 export const register: Register = on => {
+  registerZoom(on)
+
   on('ui.render', async ($, e, next) => {
     if (e.surface !== 'terminal') return next(e)
     let source: Array<{ tool: string; input: unknown; output?: unknown }>
@@ -26,22 +29,25 @@ export const register: Register = on => {
 
     const ui = $.ui.resolve(e)
     if (!('Image' in ui)) return next(e)
-    const pngs: Png[] = []
-    for (const call of source) pngs.push(...(await drawablePngs($, call)))
-    if (pngs.length === 0) return next(e)
+    const pictures: Picture[] = []
+    for (const call of source) pictures.push(...(await drawablePictures($, call)))
+    if (pictures.length === 0) return next(e)
 
-    const { Box, Image } = ui
+    const { Box, Button, Image } = ui
     const width = Math.min(IMAGE_WIDTH, (e.viewport?.columns ?? 100) - TOOL_INDENT)
 
     return (
       <Box flexDirection="column">
         {await next(e)}
-        {pngs.map((png, index) => {
+        {pictures.map(({ png, path }, index) => {
           const { columns, rows } = fitImage(png, width, e.viewport?.rows ?? 40)
 
           return (
-            <Box key={String(index)} marginLeft={5} marginTop={1}>
+            <Box key={String(index)} flexDirection="column" marginLeft={5} marginTop={1}>
               <Image source={{ png: png.base64 }} columns={columns} rows={rows} alt={png.name} />
+              <Button key={`zoom-${index}`} plain dimColor onPress={() => openZoom($, png, path)}>
+                ⤢ zoom
+              </Button>
             </Box>
           )
         })}
@@ -50,13 +56,22 @@ export const register: Register = on => {
   })
 }
 
+/** A drawn picture and, for a Read, the file it came from, which the zoom pane crops at full resolution. */
+type Picture = { png: Png; path?: string | undefined }
+
 /** The pictures a finished row draws: a Read's one image, converted when it is not a PNG or is over the size limit, or an MCP call's PNG blocks and saved pictures. */
-async function drawablePngs($: SavedHost, props: { tool: string; input: unknown; output?: unknown }): Promise<Png[]> {
-  if (isMcpTool(props.tool)) return mcpPictures($, props.output, props.tool)
+async function drawablePictures($: SavedHost, props: { tool: string; input: unknown; output?: unknown }): Promise<Picture[]> {
+  if (isMcpTool(props.tool)) return (await mcpPictures($, props.output, props.tool)).map(png => ({ png }))
   if (props.tool !== 'Read') return []
   const png = parsePng(props.output, props.input) ?? (await convertedPng($, props.output, props.input))
 
-  return png === undefined ? [] : [png]
+  return png === undefined ? [] : [{ png, path: readPath(props.input) }]
+}
+
+function readPath(input: unknown): string | undefined {
+  const path = typeof input === 'object' && input !== null && 'file_path' in input ? input.file_path : undefined
+
+  return typeof path === 'string' && path.startsWith('/') ? path : undefined
 }
 
 /** Fills the width it is given, shrinking to the terminal height; a cell is about twice as tall as it is wide. */

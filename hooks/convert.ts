@@ -2,6 +2,8 @@ import type { Hook } from 'claude-code'
 
 import { isOversizeRead, readPng } from './png'
 import type { Png } from './png'
+import { fromBase64 } from './raster'
+import type { Raster } from './raster'
 
 type FullHost = Parameters<Hook<'ui.render'>>[0]
 
@@ -16,8 +18,19 @@ export type ConvertHost = {
 const MIME_FORMATS: Readonly<Record<string, string>> = { 'image/png': 'png', 'image/jpeg': 'jpeg', 'image/gif': 'gif', 'image/webp': 'webp' }
 // Bounds the picture to what the terminal draws, and the PNG under the size `readPng` accepts.
 const LONGEST_SIDE = 1024
+// Bounds the zoom pane's decoded copy: about 64 MiB of pixels at most.
+const RASTER_LONGEST_SIDE = 4096
+// The most bytes one host read returns.
+const READ_CHUNK = 4194304
 const CONVERT_TIMEOUT_MS = 5000
 const SCRATCH_FOLDER = 'image-render'
+// A WebP names itself at bytes 8 to 12, after its RIFF size.
+const SIGNATURE_LENGTH = 12
+const SIGNATURES: ReadonlyArray<readonly [string, string]> = [
+  ['png', '\x89PNG\r\n\x1a\n'],
+  ['jpeg', '\xff\xd8\xff'],
+  ['gif', 'GIF8'],
+]
 
 // Keeps overlapping reads in this process from removing each other's files; the session id in the name does the same across sessions sharing a TMPDIR.
 let scratchCount = 0
@@ -29,20 +42,73 @@ export async function convertedPng(host: ConvertHost, output: unknown, input: un
   if (format === undefined || path === undefined) return undefined
   if (format === 'png' && !isOversizeRead(output)) return undefined
 
-  return convertFile(host, format, path)
+  return convertFile(host, path)
 }
 
-/** The file at `path`, a `png`, `jpeg`, `gif` or `webp`, converted to a PNG the Image element draws; nothing when it cannot be converted. */
-export async function convertFile(host: ConvertHost, format: string, path: string): Promise<Png | undefined> {
+/** The file at `path`, a PNG, JPEG, GIF or WebP, converted to a PNG the Image element draws; nothing when it cannot be converted. */
+export async function convertFile(host: ConvertHost, path: string): Promise<Png | undefined> {
+  return throughScratch(
+    host,
+    scratch => convert(host, path, scratch),
+    async scratch => readPng((await host.fs.read(scratch, { as: 'bytes' })).base64, path.split('/').pop() || 'image.png'),
+  )
+}
+
+/**
+ * The file at `path` decoded once to RGBA pixels, no longer than `RASTER_LONGEST_SIDE`, so the zoom pane crops it in memory at every key.
+ * Nothing without magick, a known format or a size magick reports.
+ */
+export async function decodeRaster(host: ConvertHost, path: string): Promise<Raster | undefined> {
+  let size: { width: number; height: number } | undefined
+  const decoded = await throughScratch(
+    host,
+    async scratch => {
+      const coder = hasGlob(path) ? undefined : await fileCoder(host, path)
+      if (coder === undefined) return false
+      const resize = `${RASTER_LONGEST_SIDE}x${RASTER_LONGEST_SIDE}>`
+      const argv = ['/usr/bin/env', 'magick', `${coder}:${path}[0]`, '-resize', resize, '-depth', '8', '-print', '%w %h', `rgba:${scratch}`]
+      const ran = await host.process.run(argv, { timeoutMs: CONVERT_TIMEOUT_MS }).catch(() => undefined)
+      size = ran?.exitCode === 0 ? printedSize(ran.stdout) : undefined
+
+      return size !== undefined
+    },
+    scratch => (size === undefined ? Promise.resolve(undefined) : readRaster(host, scratch, size)),
+  )
+
+  return decoded
+}
+
+function printedSize(stdout: string): { width: number; height: number } | undefined {
+  const [width = 0, height = 0] = stdout.trim().split(' ').map(Number)
+
+  return width > 0 && height > 0 ? { width, height } : undefined
+}
+
+/** The raw pixels at `path`, read in pieces the host's read limit allows; nothing when the file holds fewer bytes than the size says. */
+async function readRaster(host: ConvertHost, path: string, size: { width: number; height: number }): Promise<Raster | undefined> {
+  const pixels = new Uint8Array(size.width * size.height * 4)
+  let offset = 0
+  while (offset < pixels.length) {
+    const length = Math.min(READ_CHUNK, pixels.length - offset)
+    const piece = fromBase64((await host.fs.read(path, { as: 'bytes', offset, length })).base64)
+    if (piece.length === 0) return undefined
+    pixels.set(piece.subarray(0, pixels.length - offset), offset)
+    offset += piece.length
+  }
+
+  return { pixels, ...size }
+}
+
+/** Runs `write` against a fresh scratch file and reads back what it left there; the scratch is removed whatever happens. */
+async function throughScratch<T>(host: ConvertHost, write: (scratch: string) => Promise<boolean>, read: (scratch: string) => Promise<T | undefined>): Promise<T | undefined> {
   let scratch: string | undefined
   try {
     scratch = await scratchPath(host)
     // Writing the empty file makes its folder, which the converters do not.
     await host.fs.write(scratch, '')
-    if (!(await convert(host, format, path, scratch))) return undefined
-    const { base64 } = await host.fs.read(scratch, { as: 'bytes' })
+    if (!(await write(scratch))) return undefined
 
-    return readPng(base64, path.split('/').pop() || 'image.png')
+    return await read(scratch)
   } catch {
     return undefined
   } finally {
@@ -84,8 +150,8 @@ function sipsArgv(path: string, scratch: string, size: { width: number; height: 
   return ['/usr/bin/sips', '-s', 'format', 'png', ...shrink, path, '--out', scratch]
 }
 
-function magickArgv(format: string, path: string, scratch: string): string[] {
-  return ['/usr/bin/env', 'magick', `${format}:${path}[0]`, '-resize', `${LONGEST_SIDE}x${LONGEST_SIDE}>`, `png:${scratch}`]
+function magickArgv(coder: string, path: string, scratch: string): string[] {
+  return ['/usr/bin/env', 'magick', `${coder}:${path}[0]`, '-resize', `${LONGEST_SIDE}x${LONGEST_SIDE}>`, `png:${scratch}`]
 }
 
 async function scratchPath(host: ConvertHost): Promise<string> {
@@ -100,11 +166,29 @@ async function scratchPath(host: ConvertHost): Promise<string> {
  * True when sips or, failing that, magick exits zero; one that cannot start or times out counts as failed.
  * Tried in order: sips ships with macOS, magick is the portable fallback.
  */
-async function convert(host: ConvertHost, format: string, path: string, scratch: string): Promise<boolean> {
+async function convert(host: ConvertHost, path: string, scratch: string): Promise<boolean> {
   const sips = sipsArgv(path, scratch, await readSize(host, path))
   if (sips !== undefined && (await runs(host, sips))) return true
+  if (hasGlob(path)) return false
+  const coder = await fileCoder(host, path)
 
-  return !hasGlob(path) && (await runs(host, magickArgv(format, path, scratch)))
+  return coder !== undefined && (await runs(host, magickArgv(coder, path, scratch)))
+}
+
+/**
+ * The magick coder of the file's real format, from its leading bytes: Claude Code hands a shrunk PNG back as `image/jpeg`, so the MIME type cannot pick it.
+ * A pinned coder keeps magick from choosing one by content, such as SVG or MSL.
+ */
+async function fileCoder(host: ConvertHost, path: string): Promise<string | undefined> {
+  let header: string
+  try {
+    header = atob((await host.fs.read(path, { as: 'bytes', length: SIGNATURE_LENGTH })).base64)
+  } catch {
+    return undefined
+  }
+  if (header.startsWith('RIFF') && header.slice(8, 12) === 'WEBP') return 'webp'
+
+  return SIGNATURES.find(([, signature]) => header.startsWith(signature))?.[0]
 }
 
 // ImageMagick reads `*`, `?` and `[` in a name as a glob or a frame, so it never gets such a path.
