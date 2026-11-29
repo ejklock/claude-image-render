@@ -35,9 +35,9 @@ export async function savedPng(host: SavedHost, path: string): Promise<Png | und
   try {
     const real = await insidePath(host, path)
     if (real === undefined) return undefined
-    if (format !== undefined) return await convertFile(host, format, real)
+    if (format !== undefined) return await convertFile(host, real)
     const base64 = await readBytes(host, real)
-    if (base64 === undefined || isOversizePng(base64)) return await convertFile(host, 'png', real)
+    if (base64 === undefined || isOversizePng(base64)) return await convertFile(host, real)
 
     return readPng(base64, real.slice(real.lastIndexOf('/') + 1))
   } catch {

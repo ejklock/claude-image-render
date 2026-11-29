@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add a `⤢ zoom` button under each picture that opens it in a pane: `1`, `2`, `4`, `8` and the mouse wheel zoom, `h`, `j`, `k`, `l` move, `q` or Escape close. For a `Read` the pane crops the original file at full resolution, decoded once with `magick`.
+- Draw a large PNG that Claude Code shrinks and hands back as a JPEG on Linux: `magick` now reads the file under the format its first bytes name, not the returned media type.
+
 ## 0.1.1
 
 - Draw the pictures of a `Read` or MCP call that the transcript folds into a tool group line such as `Read 1 file`, under that line, in the order of the group's calls.
