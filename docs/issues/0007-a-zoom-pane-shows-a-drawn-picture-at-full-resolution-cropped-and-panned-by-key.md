@@ -2,7 +2,7 @@
 type: Issue
 title: A zoom pane shows a drawn picture at full resolution, cropped and panned by key
 description: A zoom pane opened from a button under a picture shows the original at full resolution, cropped and panned by key.
-status: open
+status: closed
 timestamp: 2026-11-29T01:19:15Z
 ---
 
@@ -36,5 +36,9 @@ Evidence (2026-11-28, Linux, Ghostty inside herdr):
 ### Acceptance
 
 - Tests (red first): a row with a picture draws `zoom-0`; pressing it opens the pane drawing the picture fitted; level and pan keys change the crop the pane draws; a refused open shows a toast.
+  - 2026-11-28: 250 pass, 0 fail, including crops checked pixel by pixel, a key pressed during the decode, a 3000x170 picture, the refused-open toast, an edge pan, the wheel rule `zoomedBy` and pane body sizing.
 - `claude plugin test .`, `claude plugin validate .`, `se-gates check` and `living-docs check` pass.
+  - 2026-11-28: all pass locally; pull request #3 CI green.
 - Demo: in a fullscreen session inside herdr the owner opens `der.png` in the pane and reads a column name at level 4.
+  - 2026-11-28: the owner opened `der.png` in the pane inside herdr on Ghostty. The owner waived the pre-merge walkthrough replay on that demo, since a replay cannot drive a fullscreen click or kitty graphics.
+- Follow-ups the review left, tracked here by the owner's choice on 2026-11-28 (not taken: closing them before the merge; holding the merge): no test drives the `ui.scroll` hook itself (the harness raises no person-origin scroll); no test reads a raster over 4 MiB in pieces, fails `magick` during the decode, or checks scratch removal after a decode; the optional global `Uint8ArrayConstructor.fromBase64` declaration in `hooks/raster.ts` may clash with a later lib that declares it.
