@@ -2,8 +2,11 @@
 
 ## Unreleased
 
-- Add a `⤢ zoom` button under each picture that opens it in a pane: `1`, `2`, `4`, `8` and the mouse wheel zoom, `h`, `j`, `k`, `l` move, `q` or Escape close. For a `Read` the pane crops the original file at full resolution, decoded once with `magick`.
-- Draw a large PNG that Claude Code shrinks and hands back as a JPEG on Linux: `magick` now reads the file under the format its first bytes name, not the returned media type.
+- Open a drawn picture in an image viewer after opencode's: the mouse wheel zooms around the pointer up to 32 times, a left-button drag pans the picture like a canvas, `n` and `p` move through every picture of the session (`2 of 5` in the viewer's head), `f` toggles fit and fill, `r` resets, `h`, `j`, `k`, `l` pan by half the view and Escape closes. On a narrow pane the key line turns into short glyphs.
+- Keep the viewer fluid: a wheel tick, a key or a drag swaps only the viewer's picture, at half resolution while moving and full resolution once it rests, and redraws nothing else in the transcript.
+- Convert JPEG, GIF and WebP pictures and shrink PNGs over 2 MiB with a Rust core compiled to WebAssembly, under a fixed memory budget; `sips` and `magick` are no longer needed for the transcript. `magick`, when present, still gives the viewer its full-resolution crop of a `Read`.
+- Work out a finished call's pictures once and reuse them on every redraw, so zooming in the viewer no longer converts every picture in the transcript again.
+- Draw a large PNG that Claude Code shrinks and hands back as a JPEG on Linux, read under the format its first bytes name.
 
 ## 0.1.1
 
