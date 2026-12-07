@@ -5,6 +5,9 @@
 * [0004 — The plugin is published as the public repository ejklock/claude-image-render with media of it working and release 0.1.0](0004-the-plugin-is-published-as-the-public-repository-ejklock-claude-image-render-with-media-of-it-working-and-release-0-1-0.md) - in-progress
 * [0005 — A Read folded into a tool group draws its picture under the group line](0005-a-read-folded-into-a-tool-group-draws-its-picture-under-the-group-line.md) - open
 * [0008 — An SVG that Read returns is rasterized locally and drawn](0008-an-svg-that-read-returns-is-rasterized-locally-and-drawn.md) - open
+* [0009 — The zoom pane becomes an opencode-style image viewer with a gallery and pointer zoom](0009-the-zoom-pane-becomes-an-opencode-style-image-viewer-with-a-gallery-and-pointer-zoom.md) - open
+* [0010 — Images pasted into a submitted prompt are drawn as thumbnails under the user message](0010-images-pasted-into-a-submitted-prompt-are-drawn-as-thumbnails-under-the-user-message.md) - open
+* [0011 — A Rust core compiled to WebAssembly decodes the pictures the mod draws](0011-a-rust-core-compiled-to-webassembly-decodes-the-pictures-the-mod-draws.md) - open
 
 ## Closed
 
