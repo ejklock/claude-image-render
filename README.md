@@ -1,17 +1,20 @@
-# image-render: images drawn inline in Claude Code
+# image-render: inline images and an image viewer for Claude Code
 
 [![CI](https://github.com/ejklock/claude-image-render/actions/workflows/ci.yml/badge.svg)](https://github.com/ejklock/claude-image-render/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/ejklock/claude-image-render)](https://github.com/ejklock/claude-image-render/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-d97757)](https://docs.claude.com/en/docs/claude-code/plugins)
 
-**image-render** is a Claude Code plugin that draws the images Claude Code
-reads, right under the tool row in the terminal transcript. A `Read` of a
-PNG, JPEG, GIF or WebP, and a screenshot that an MCP tool such as Playwright
-returns, show up as pictures instead of a file name or a line of alt text.
+**image-render** is a Claude Code plugin that shows the images Claude Code
+reads as inline image previews, right under the tool row in the terminal
+transcript. A `Read` of a PNG, JPEG, GIF or WebP, and a screenshot that an MCP
+tool such as Playwright returns, show up as pictures instead of a file name or
+a line of alt text. A click opens any of them in a zoomable, draggable image
+viewer with a gallery of every picture in the session.
 
 It uses the mods API's `ui.Image` on terminals that speak the kitty graphics
-protocol (Ghostty, kitty, WezTerm).
+protocol (Ghostty, kitty, WezTerm), and converts pictures with a small Rust
+core compiled to WebAssembly, so it needs no image tool on the machine.
 
 ![A terminal session in which Claude Code takes a Playwright screenshot and reads a JPEG, and the plugin draws both pictures inline under their tool rows](docs/media/demo.gif)
 
@@ -30,10 +33,10 @@ Or in one line:
 /plugin install image-render --marketplace ejklock/claude-image-render
 ```
 
-**Requirements:** Claude Code with the mods API (tested on 2.1.314) and a
-terminal that speaks the kitty graphics protocol. `sips` on macOS or
-ImageMagick's `magick` is needed only for JPEG, GIF, WebP and PNGs over
-2 MiB; `magick` also gives the zoom pane its full-resolution crops.
+**Requirements:** Claude Code with the mods API (tested on 2.1.335) and a
+terminal that speaks the kitty graphics protocol. ImageMagick's `magick` is
+optional: with it, the viewer crops the original file of a `Read` at full
+resolution; without it, the viewer shows the transcript's picture.
 
 ## What it draws
 
@@ -44,35 +47,42 @@ with a `⤢ zoom` button under it.
 | Where | What | How it is drawn |
 | --- | --- | --- |
 | `Read` of a PNG | The image the tool returned | From the returned bytes |
-| `Read` of a JPEG, GIF or WebP | The file at the `Read`'s `file_path` | Converted to a PNG with `sips`, or `magick` when `sips` fails, then drawn |
+| `Read` of a JPEG, GIF or WebP | The image the tool returned | Converted to a PNG by the plugin's WebAssembly core, then drawn |
 | An MCP tool's result (a browser screenshot, say) | Each PNG image block, one picture per block | From the block's bytes |
 | The codemode tool, or any result that names a saved picture in an `[Image: source: <path>]` line | The picture Claude Code saved in its own `tool-results` folders | From the saved file: a `.png` as it is, a `.jpg`, `.jpeg`, `.gif` or `.webp` converted; a file with another extension is left as Claude Code draws it |
-| A PNG over 2 MiB, such as a full-page screenshot | The saved file of an MCP picture, or the `file_path` of a `Read` | Shrunk to a PNG at most 1024 pixels on its longer side, then drawn |
+| A PNG over 2 MiB, such as a full-page screenshot | The saved file of an MCP picture, or the image of a `Read` | Shrunk by the core to a PNG at most 1024 pixels on its longer side, then drawn |
 
-When neither converter can read a file, the row renders as Claude Code draws
-it. Other files, other image blocks and other tools render exactly what
-Claude Code draws.
+When the core cannot read a picture (bytes that are no picture, a truncated
+file, or one past its memory limits), the row renders as Claude Code draws it.
+Other files, other image blocks and other tools render exactly what Claude Code
+draws. A finished call's pictures are worked out once and reused on every
+redraw.
 
-On Linux, a large PNG that Claude Code shrinks and hands back as a JPEG is
-converted under its real format, read from the file's first bytes.
+## Image viewer
 
-## Zoom
+A click on `⤢ zoom` under a picture opens it in a viewer pane, after
+opencode's image viewer. Its head shows the picture's name, its place among
+every picture drawn in the session (`2 of 5`) and `esc`. The click reaches
+the plugin when Claude Code runs fullscreen. In the viewer:
 
-A click on `⤢ zoom` under a picture opens it in a pane. The click reaches the
-plugin when Claude Code runs fullscreen. In the pane:
-
-| Key | What it does |
+| Input | What it does |
 | --- | --- |
-| `1`, `2`, `4`, `8` | Fit the whole picture, or show a half, a quarter or an eighth of each side |
-| Mouse wheel | Zoom in (up) or out (down), from the whole picture to 16 times |
-| `h`, `j`, `k`, `l` | Move left, down, up, right by half the view, stopping at the edges |
-| `q` or Escape | Close the pane |
+| Mouse wheel | Zoom in or out around the pointer, from the whole picture to 32 times |
+| Drag with the left button | Pan the picture under the pointer, like a canvas |
+| `n`, `p` | Next or previous picture of the session |
+| `f` | Toggle between fit (the whole picture) and fill (the pane covered) |
+| `r` | Reset to the whole picture |
+| `h`, `j`, `k`, `l` | Pan left, down, up, right by half the view, stopping at the edges |
+| Escape | Close the viewer |
 
-For a `Read`, the pane decodes the original file once with `magick` and crops
-it in memory at every key, so small text in a dense diagram stays sharp. A
-picture with no file (an MCP image block) or a machine without `magick` gets
-the row's picture scaled instead. The terminal draws the image only; clicking
-the picture itself or dragging it with the mouse does not reach a plugin.
+On a narrow pane the key line turns into short glyphs (`› ‹ ⤢ ↺ ← ↓ ↑ →`).
+
+A wheel tick, a key or a drag swaps only the viewer's picture (`$.ui.blit`):
+nothing else in the transcript is redrawn, at half resolution while you move
+and at full resolution once you stop. For a `Read`, the viewer decodes the
+original file once with `magick` and crops it in memory, so small text in a
+dense diagram stays sharp. A picture with no file (an MCP image block) or a
+machine without `magick` gets the transcript's picture scaled instead.
 
 A screenshot from a browser MCP tool:
 
@@ -107,10 +117,9 @@ A JPEG that `Read` returned:
   lands, symbolic links resolved, in Claude Code's own `tool-results` folders
   (`<config dir>/projects/<project>/<session>/tool-results/`); a relative path,
   a `..` segment or a symbolic link out of the folder is refused. Beyond those
-  it reads only the file a `Read` already read (to convert a JPEG, GIF or WebP,
-  or shrink a PNG over 2 MiB) and its own scratch PNG under
-  `$TMPDIR/image-render/` (`/tmp/image-render/` when `TMPDIR` is unset), which
-  it removes.
+  it reads only the file a `Read` already read (for the viewer's full-resolution
+  crop) and its own scratch file under `$TMPDIR/image-render/`
+  (`/tmp/image-render/` when `TMPDIR` is unset), which it removes.
 - It draws from bytes, never from a file name.
 
 ## How it works
@@ -122,6 +131,15 @@ renders the engine's own row followed by a `ui.Image` of the PNG bytes. A call
 that the transcript folds into a `ToolGroup` count line (`Read 1 file`) draws
 its picture under that line instead; an expanded group is left to its rows.
 
+Pictures are decoded and re-encoded by a Rust core
+([core/src/lib.rs](core/src/lib.rs)) built for `wasm32-unknown-unknown` and
+loaded with `$.wasm.compile`: one instance per picture, under a fixed memory
+budget, so a hostile file returns a status instead of a crash. The viewer
+([hooks/zoom.tsx](hooks/zoom.tsx), [hooks/view.ts](hooks/view.ts)) is a pane
+with a keyed `Image` that it swaps with `$.ui.blit`, and a `Client`
+([hooks/viewer-client.ts](hooks/viewer-client.ts)) over the picture that
+reports drags.
+
 ## Development
 
 ```sh
@@ -129,6 +147,16 @@ npm ci
 claude plugin validate .
 claude plugin test .
 claude --plugin-dir .  # try the working copy in a session
+```
+
+The built core, `hooks/core.wasm`, is committed. To rebuild and test it (Rust
+from `rust-toolchain.toml`, target `wasm32-unknown-unknown`):
+
+```sh
+cargo build --manifest-path core/Cargo.toml --release --target wasm32-unknown-unknown --locked
+cp core/target/wasm32-unknown-unknown/release/image_core.wasm hooks/core.wasm
+cargo test --manifest-path core/Cargo.toml --locked --release -- --test-threads=1
+node core/tests/boundary.mjs
 ```
 
 ## License

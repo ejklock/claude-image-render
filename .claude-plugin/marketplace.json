@@ -5,18 +5,21 @@
     "email": "neto.nemesis@gmail.com"
   },
   "metadata": {
-    "description": "Draws the images Claude Code reads inline in the terminal."
+    "description": "Inline image previews and a zoomable image viewer for the pictures Claude Code reads, in the terminal."
   },
   "plugins": [
     {
       "name": "image-render",
       "source": "./",
-      "description": "Draws the images Claude Code reads inline in the terminal.",
+      "description": "Inline image previews in Claude Code: see the screenshots, PNG, JPEG, GIF and WebP images Claude reads right in your terminal, and open them in a zoomable, draggable image viewer (kitty graphics: Ghostty, kitty, WezTerm).",
       "category": "productivity",
       "tags": [
-        "image",
+        "image-preview",
+        "image-viewer",
+        "screenshot",
         "terminal",
-        "kitty-graphics"
+        "kitty-graphics",
+        "inline-images"
       ]
     }
   ]

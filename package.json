@@ -1,7 +1,7 @@
 {
   "name": "claude-image-render",
   "version": "0.1.1",
-  "description": "Draws the images Claude Code reads inline in the terminal.",
+  "description": "Inline image previews in Claude Code: see the screenshots, PNG, JPEG, GIF and WebP images Claude reads right in your terminal, and open them in a zoomable, draggable image viewer (kitty graphics: Ghostty, kitty, WezTerm).",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -14,5 +14,25 @@
   },
   "devDependencies": {
     "typescript": "^5.9.3"
-  }
+  },
+  "keywords": [
+    "claude-code",
+    "claude-code-plugin",
+    "image-preview",
+    "image-viewer",
+    "inline-images",
+    "screenshot",
+    "screenshots",
+    "terminal",
+    "kitty-graphics",
+    "ghostty",
+    "wezterm",
+    "png",
+    "jpeg",
+    "gif",
+    "webp",
+    "playwright",
+    "mcp",
+    "webassembly"
+  ]
 }
