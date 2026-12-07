@@ -32,7 +32,9 @@ Evidence (2026-12-07): the mods API compiles a WebAssembly binary the plugin shi
 ### Acceptance
 
 - Spike (2026-12-07, done): a crate on `image` 0.25 (features `png`, `jpeg`, `gif`, `webp`, no default features), `opt-level = 3`, `lto`, `panic = "abort"`, built with `cargo build --release --target wasm32-unknown-unknown` on rustc 1.99.1, gives a 642526-byte `.wasm`. A throwaway mod loading it with `$.wasm.compile('./core.wasm')` passed under `claude plugin test .`: compile 16 ms, decode of `der.png` (1568x2178) to 13660416 RGBA bytes in 47 ms. In Node the same decode takes about 27 ms, a JPEG of it about 50 ms, and a 4704x6534 PNG shrunk to 4096 about 280 ms; `magick 'png:der.png[0]' -resize '4096x4096>' -depth 8 rgba:out` takes about 210 ms. Under the 300 ms threshold: the migration goes ahead.
-- Migration: to be settled with its slices.
+- S1: a `Read` of a JPEG, GIF or WebP, a PNG `Read` over 2 MiB, and a saved MCP picture are converted by the core, shrunk to 1024 pixels on the longest side, with no process run; bytes that are no picture, a truncated file or a header past the core's limits render exactly `next(e)`; the committed `hooks/core.wasm` matches a `--locked` rebuild with the pinned toolchain, and no hook names `sips`.
+- S2: the zoom decode runs in the core for every picture, with no `magick` and no scratch file.
+- S3: CI rebuilds and compares the `.wasm` on release and manual dispatch; the README asks for no external tool.
 
 ### Plan
 
