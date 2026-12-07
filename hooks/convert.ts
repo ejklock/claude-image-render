@@ -1,5 +1,7 @@
 import type { Hook } from 'claude-code'
 
+import { convertWithCore, toBase64 } from './core'
+import type { CoreHost } from './core'
 import { isOversizeRead, readPng } from './png'
 import type { Png } from './png'
 import { fromBase64 } from './raster'
@@ -13,11 +15,13 @@ export type ConvertHost = {
   fs: Pick<FullHost['fs'], 'read' | 'write'>
   process: Pick<FullHost['process'], 'run'>
   session: Pick<FullHost['session'], 'id'>
-}
+} & CoreHost
 
 const MIME_FORMATS: Readonly<Record<string, string>> = { 'image/png': 'png', 'image/jpeg': 'jpeg', 'image/gif': 'gif', 'image/webp': 'webp' }
 // Bounds the picture to what the terminal draws, and the PNG under the size `readPng` accepts.
 const LONGEST_SIDE = 1024
+// The largest picture file the core is handed.
+export const MAX_FILE_BYTES = 67108864
 // Bounds the zoom pane's decoded copy: about 64 MiB of pixels at most.
 const RASTER_LONGEST_SIDE = 4096
 // The most bytes one host read returns.
@@ -35,23 +39,67 @@ const SIGNATURES: ReadonlyArray<readonly [string, string]> = [
 // Keeps overlapping reads in this process from removing each other's files; the session id in the name does the same across sessions sharing a TMPDIR.
 let scratchCount = 0
 
-/** A JPEG, GIF or WebP, or a PNG over the size limit, that a finished Read returned, converted to a PNG the Image element draws; nothing when it cannot be converted. */
+/** A JPEG, GIF or WebP, or a PNG over the size limit, that a finished Read returned, converted to a PNG the Image element draws from the bytes the Read carries; nothing when it cannot be converted. */
 export async function convertedPng(host: ConvertHost, output: unknown, input: unknown): Promise<Png | undefined> {
   const format = readFormat(output)
   const path = readPath(input)
   if (format === undefined || path === undefined) return undefined
   if (format === 'png' && !isOversizeRead(output)) return undefined
+  const base64 = readBase64(output)
 
-  return convertFile(host, path)
+  return base64 === undefined ? undefined : convertedBytes(host, fromBase64(base64), fileName(path))
 }
 
-/** The file at `path`, a PNG, JPEG, GIF or WebP, converted to a PNG the Image element draws; nothing when it cannot be converted. */
+/** The file at `path`, a PNG, JPEG, GIF or WebP, converted to a PNG the Image element draws; nothing when it cannot be read or converted. */
 export async function convertFile(host: ConvertHost, path: string): Promise<Png | undefined> {
-  return throughScratch(
-    host,
-    scratch => convert(host, path, scratch),
-    async scratch => readPng((await host.fs.read(scratch, { as: 'bytes' })).base64, path.split('/').pop() || 'image.png'),
-  )
+  const bytes = await readFileBytes(host, path)
+
+  return bytes === undefined ? undefined : convertedBytes(host, bytes, fileName(path))
+}
+
+/** The picture in `bytes`, decoded, shrunk to `LONGEST_SIDE` and encoded by the core; nothing when it is no picture or its PNG is over the size limit. */
+export async function convertedBytes(host: CoreHost, bytes: Uint8Array, name: string): Promise<Png | undefined> {
+  const converted = await convertWithCore(host, bytes, LONGEST_SIDE)
+
+  return converted === undefined ? undefined : readPng(toBase64(converted.bytes), name)
+}
+
+/**
+ * The bytes of the file at `path`, read in pieces the host's read limit allows; nothing when a read fails or the file is past `MAX_FILE_BYTES`.
+ * `size`, when the caller knows it, refuses a file that is too large before any byte is read.
+ */
+export async function readFileBytes(host: Pick<ConvertHost, 'fs'>, path: string, size?: number): Promise<Uint8Array | undefined> {
+  if (size !== undefined && size > MAX_FILE_BYTES) return undefined
+  const pieces: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const piece = fromBase64((await host.fs.read(path, { as: 'bytes', offset: total, length: READ_CHUNK })).base64)
+      pieces.push(piece)
+      total += piece.length
+      if (total > MAX_FILE_BYTES) return undefined
+      if (piece.length < READ_CHUNK) break
+    }
+  } catch {
+    return undefined
+  }
+
+  return joined(pieces, total)
+}
+
+function joined(pieces: Uint8Array[], total: number): Uint8Array {
+  const bytes = new Uint8Array(total)
+  let offset = 0
+  for (const piece of pieces) {
+    bytes.set(piece, offset)
+    offset += piece.length
+  }
+
+  return bytes
+}
+
+function fileName(path: string): string {
+  return path.split('/').pop() || 'image.png'
 }
 
 /**
@@ -127,31 +175,17 @@ function readFormat(output: unknown): string | undefined {
   return typeof type === 'string' ? MIME_FORMATS[type] : undefined
 }
 
+function readBase64(output: unknown): string | undefined {
+  if (!isRecord(output) || !isRecord(output.file)) return undefined
+  const { base64 } = output.file
+
+  return typeof base64 === 'string' ? base64 : undefined
+}
+
 function readPath(input: unknown): string | undefined {
   if (!isRecord(input)) return undefined
 
   return typeof input.file_path === 'string' && input.file_path.startsWith('/') ? input.file_path : undefined
-}
-
-/** sips prints a warning and exits zero for a file it cannot read, so only its output tells; it has no shrink-only flag, hence the size query. */
-async function readSize(host: ConvertHost, path: string): Promise<{ width: number; height: number } | undefined> {
-  const ran = await host.process.run(['/usr/bin/sips', '-g', 'pixelWidth', '-g', 'pixelHeight', path], { timeoutMs: CONVERT_TIMEOUT_MS }).catch(() => undefined)
-  if (ran === undefined || ran.exitCode !== 0) return undefined
-  const width = Number(/^\s*pixelWidth: (\d+)\s*$/m.exec(ran.stdout)?.[1])
-  const height = Number(/^\s*pixelHeight: (\d+)\s*$/m.exec(ran.stdout)?.[1])
-
-  return width > 0 && height > 0 ? { width, height } : undefined
-}
-
-function sipsArgv(path: string, scratch: string, size: { width: number; height: number } | undefined): string[] | undefined {
-  if (size === undefined) return undefined
-  const shrink = Math.max(size.width, size.height) > LONGEST_SIDE ? ['-Z', String(LONGEST_SIDE)] : []
-
-  return ['/usr/bin/sips', '-s', 'format', 'png', ...shrink, path, '--out', scratch]
-}
-
-function magickArgv(coder: string, path: string, scratch: string): string[] {
-  return ['/usr/bin/env', 'magick', `${coder}:${path}[0]`, '-resize', `${LONGEST_SIDE}x${LONGEST_SIDE}>`, `png:${scratch}`]
 }
 
 async function scratchPath(host: ConvertHost): Promise<string> {
@@ -160,19 +194,6 @@ async function scratchPath(host: ConvertHost): Promise<string> {
   scratchCount += 1
 
   return `${tmp}/${SCRATCH_FOLDER}/${session}-${scratchCount}.png`
-}
-
-/**
- * True when sips or, failing that, magick exits zero; one that cannot start or times out counts as failed.
- * Tried in order: sips ships with macOS, magick is the portable fallback.
- */
-async function convert(host: ConvertHost, path: string, scratch: string): Promise<boolean> {
-  const sips = sipsArgv(path, scratch, await readSize(host, path))
-  if (sips !== undefined && (await runs(host, sips))) return true
-  if (hasGlob(path)) return false
-  const coder = await fileCoder(host, path)
-
-  return coder !== undefined && (await runs(host, magickArgv(coder, path, scratch)))
 }
 
 /**
@@ -194,11 +215,4 @@ async function fileCoder(host: ConvertHost, path: string): Promise<string | unde
 // ImageMagick reads `*`, `?` and `[` in a name as a glob or a frame, so it never gets such a path.
 function hasGlob(path: string): boolean {
   return /[*?[]/.test(path)
-}
-
-async function runs(host: ConvertHost, argv: string[]): Promise<boolean> {
-  return host.process.run(argv, { timeoutMs: CONVERT_TIMEOUT_MS }).then(
-    ran => ran.exitCode === 0,
-    () => false,
-  )
 }

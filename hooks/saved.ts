@@ -1,7 +1,8 @@
 import type { Hook } from 'claude-code'
 
-import { convertFile } from './convert'
+import { convertedBytes, readFileBytes } from './convert'
 import type { ConvertHost } from './convert'
+import { toBase64 } from './core'
 import { isOversizePng, readPng } from './png'
 import type { Png } from './png'
 
@@ -26,48 +27,48 @@ export function savedPaths(text: string): string[] {
 
 /**
  * The picture saved at `path`, when it lies in Claude Code's own `tool-results` folders; nothing otherwise, and the file is then never read.
- * The extension picks the format: a PNG is read as it is, unless it is over the size limit, where it is shrunk; the others are converted.
+ * The extension picks the format: a PNG is drawn as it is, unless it is over the size limit, where the core shrinks it; the others are converted by the core.
  */
 export async function savedPng(host: SavedHost, path: string): Promise<Png | undefined> {
   const extension = /\.([^./]+)$/.exec(path)?.[1]?.toLowerCase()
   const format = extension === undefined ? undefined : CONVERTED_FORMATS[extension]
   if (extension !== 'png' && format === undefined) return undefined
   try {
-    const real = await insidePath(host, path)
-    if (real === undefined) return undefined
-    if (format !== undefined) return await convertFile(host, real)
-    const base64 = await readBytes(host, real)
-    if (base64 === undefined || isOversizePng(base64)) return await convertFile(host, real)
+    const saved = await insidePath(host, path)
+    if (saved === undefined) return undefined
+    const bytes = await readFileBytes(host, saved.real, saved.size)
+    if (bytes === undefined) return undefined
+    const name = saved.real.slice(saved.real.lastIndexOf('/') + 1)
+    if (format === undefined) {
+      const base64 = toBase64(bytes)
+      if (!isOversizePng(base64)) return readPng(base64, name)
+    }
 
-    return readPng(base64, real.slice(real.lastIndexOf('/') + 1))
+    return await convertedBytes(host, bytes, name)
   } catch {
     return undefined
   }
 }
 
-/** The file's bytes, or nothing when the host refuses the read for any reason (past its own size limit, EIO, EACCES); the file then goes to the converters. */
-async function readBytes(host: SavedHost, path: string): Promise<string | undefined> {
-  try {
-    return (await host.fs.read(path, { as: 'bytes' })).base64
-  } catch {
-    return undefined
-  }
-}
-
-/** Where `path` lands, when that is a file in `<config dir>/projects/<project>/<session>/tool-results/`; both are resolved by the host, so a link out of the folder is refused. */
-async function insidePath(host: SavedHost, path: string): Promise<string | undefined> {
+/** Where `path` lands and how large the file is, when that is a file in `<config dir>/projects/<project>/<session>/tool-results/`; both are resolved by the host, so a link out of the folder is refused. */
+async function insidePath(host: SavedHost, path: string): Promise<{ real: string; size: number } | undefined> {
   const segments = path.split('/').slice(1)
   if (!path.startsWith('/') || segments.some(part => part === '' || part === '.' || part === '..')) return undefined
   const root = await configRoot(host)
   if (root === undefined) return undefined
   const rootReal = (await host.fs.stat(root, { resolve: true })).realPath?.replace(/\/+$/, '')
   if (rootReal === undefined) return undefined
-  const real = (await host.fs.stat(path, { resolve: true })).realPath
+  const { realPath: real, size } = await host.fs.stat(path, { resolve: true })
   if (real === undefined || !real.startsWith(rootReal + '/')) return undefined
-  const [projects, project, session, folder, file, ...deeper] = real.slice(rootReal.length + 1).split('/')
-  const isSaved = projects === 'projects' && project && session && folder === 'tool-results' && file && deeper.length === 0
 
-  return isSaved ? real : undefined
+  return isToolResult(real.slice(rootReal.length + 1)) ? { real, size } : undefined
+}
+
+/** True for `projects/<project>/<session>/tool-results/<file>`, with every part named. */
+function isToolResult(relative: string): boolean {
+  const [projects, project, session, folder, file, ...deeper] = relative.split('/')
+
+  return projects === 'projects' && Boolean(project && session && file) && folder === 'tool-results' && deeper.length === 0
 }
 
 async function configRoot(host: SavedHost): Promise<string | undefined> {

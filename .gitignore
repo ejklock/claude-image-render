@@ -3,3 +3,4 @@ node_modules/
 .claude-plugin/types/
 *.log
 .DS_Store
+core/target

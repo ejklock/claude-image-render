@@ -16,3 +16,4 @@
 * [0003 — Screenshots that MCP tools return are drawn inline](0003-screenshots-that-mcp-tools-return-are-drawn-inline.md) - closed
 * [0006 — A large PNG that Read hands back as a JPEG is drawn on Linux](0006-a-large-png-that-read-hands-back-as-a-jpeg-is-drawn-on-linux.md) - closed
 * [0007 — A zoom pane shows a drawn picture at full resolution, cropped and panned by key](0007-a-zoom-pane-shows-a-drawn-picture-at-full-resolution-cropped-and-panned-by-key.md) - closed
+* [0012 — A finished call's pictures are worked out once, not on every redraw](0012-a-finished-call-s-pictures-are-worked-out-once-not-on-every-redraw.md) - closed
