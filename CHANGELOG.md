@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - Open a drawn picture in an image viewer after opencode's: the mouse wheel zooms around the pointer up to 32 times, a left-button drag pans the picture like a canvas, `n` and `p` move through every picture of the session (`2 of 5` in the viewer's head), `f` toggles fit and fill, `r` resets, `h`, `j`, `k`, `l` pan by half the view and Escape closes. On a narrow pane the key line turns into short glyphs.
 - Keep the viewer fluid: a wheel tick, a key or a drag swaps only the viewer's picture, at half resolution while moving and full resolution once it rests, and redraws nothing else in the transcript.
