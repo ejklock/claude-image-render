@@ -1,6 +1,6 @@
 {
   "name": "image-render",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Inline image previews in Claude Code: see the screenshots, PNG, JPEG, GIF and WebP images Claude reads right in your terminal, and open them in a zoomable, draggable image viewer (kitty graphics: Ghostty, kitty, WezTerm).",
   "author": {
     "name": "Klock Tecnologia",
