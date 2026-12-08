@@ -58,6 +58,19 @@ Other files, other image blocks and other tools render exactly what Claude Code
 draws. A finished call's pictures are worked out once and reused on every
 redraw.
 
+Two `Read` calls, a diagram and a dashboard screenshot, folded into one
+`Read 2 files` line, each picture with its `⤢ zoom` button:
+
+![Claude Code in kitty reading a PNG diagram and a dashboard screenshot, with both images drawn inline under the Read 2 files line and a zoom button under each](docs/media/inline-pictures.png)
+
+A screenshot from a browser MCP tool:
+
+![A Playwright screenshot drawn inline under its tool row](docs/media/playwright-screenshot.png)
+
+A JPEG that `Read` returned:
+
+![A JPEG file drawn inline under the Read row that returned it](docs/media/read-jpeg.png)
+
 ## Image viewer
 
 A click on `⤢ zoom` under a picture opens it in a viewer pane, after
@@ -77,20 +90,19 @@ the plugin when Claude Code runs fullscreen. In the viewer:
 
 On a narrow pane the key line turns into short glyphs (`› ‹ ⤢ ↺ ← ↓ ↑ →`).
 
+![The image viewer zooming into a dashboard's revenue chart with the mouse wheel, then panning it by dragging with the left button](docs/media/viewer.gif)
+
+Zoomed in on the chart, the viewer crops the original file at full
+resolution, so small labels stay sharp:
+
+![The image viewer zoomed in on a dashboard's revenue chart, with the file name, its place in the gallery (2 of 2) and the key line](docs/media/viewer-zoom.png)
+
 A wheel tick, a key or a drag swaps only the viewer's picture (`$.ui.blit`):
 nothing else in the transcript is redrawn, at half resolution while you move
 and at full resolution once you stop. For a `Read`, the viewer decodes the
 original file once with `magick` and crops it in memory, so small text in a
 dense diagram stays sharp. A picture with no file (an MCP image block) or a
 machine without `magick` gets the transcript's picture scaled instead.
-
-A screenshot from a browser MCP tool:
-
-![A Playwright screenshot drawn inline under its tool row](docs/media/playwright-screenshot.png)
-
-A JPEG that `Read` returned:
-
-![A JPEG file drawn inline under the Read row that returned it](docs/media/read-jpeg.png)
 
 ## Terminals
 
